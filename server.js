@@ -215,23 +215,61 @@ app.post('/plan/day', async (req, res) => {
     const dayEvents = await listEventsFromCalendars(dayStartISO, dayEndISO, calendarIds);
 
     // 轉成「忙碌區間」(毫秒)
-    const busySlots = [];
-    for (const ev of dayEvents) {
-      const startISO = ev.start.dateTime || `${ev.start.date}T00:00:00+08:00`;
-      const endISO   = ev.end.dateTime   || `${ev.end.date}T23:59:59+08:00`;
+    // 轉成「忙碌區間」(毫秒)
+const busySlots = [];
+const targetDateStr = date; // e.g. "2025-11-21"
 
-      let s = new Date(startISO);
-      let e = new Date(endISO);
+for (const ev of dayEvents) {
+  const isAirbnb =
+    ev.calendarId === AIRBNB_4F_ID ||
+    ev.calendarId === AIRBNB_5F_ID;
 
-      // 跟工作時間沒有交集就略過
-      if (e <= workStartDate || s >= workEndDate) continue;
+  // ---------- Airbnb 特別邏輯 ----------
+  if (isAirbnb) {
+    const startDateStr = ev.start.date; // Airbnb 事件通常是 date，不是 dateTime
+    const endDateStr   = ev.end.date;
 
-      // 限制在工作時間內
-      if (s < workStartDate) s = new Date(workStartDate);
-      if (e > workEndDate)   e = new Date(workEndDate);
+    // 1) 入住日：start.date == 當天 → 接待 2 小時
+    if (startDateStr === targetDateStr) {
+      const checkinDurationHours = 2;
+      const startMs = workEndDate.getTime() - checkinDurationHours * 60 * 60 * 1000; // 下班前 2 小時
+      const endMs   = workEndDate.getTime();
 
-      busySlots.push({ start: s.getTime(), end: e.getTime() });
+      busySlots.push({ start: startMs, end: endMs });
+      continue;
     }
+
+    // 2) 退房日：end.date == 當天 → 清潔 4 小時
+    if (endDateStr === targetDateStr) {
+      const cleaningDurationHours = 4;
+      const startMs = workStartDate.getTime();
+      const endMs   = workStartDate.getTime() + cleaningDurationHours * 60 * 60 * 1000;
+
+      busySlots.push({ start: startMs, end: endMs });
+      continue;
+    }
+
+    // 3) 其他日期（入住和退房之間的那幾天）→ 不視為 busy
+    continue;
+  }
+
+  // ---------- 一般行事曆（primary / assistant）原本邏輯 ----------
+  const startISO = ev.start.dateTime || `${ev.start.date}T00:00:00+08:00`;
+  const endISO   = ev.end.dateTime   || `${ev.end.date}T23:59:59+08:00`;
+
+  let s = new Date(startISO);
+  let e = new Date(endISO);
+
+  // 跟工作時間沒有交集就略過
+  if (e <= workStartDate || s >= workEndDate) continue;
+
+  // 限制在工作時間內
+  if (s < workStartDate) s = new Date(workStartDate);
+  if (e > workEndDate)   e = new Date(workEndDate);
+
+  busySlots.push({ start: s.getTime(), end: e.getTime() });
+}
+
 
     // 依開始時間排序
     busySlots.sort((a, b) => a.start - b.start);
