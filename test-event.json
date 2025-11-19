@@ -1,0 +1,17 @@
+{
+  "events": [
+    {
+      "summary": "[Deep Work] 測試排程",
+      "description": "這是 Steve-Assistant API 測試事件",
+      "start": {
+        "dateTime": "2025-11-21T19:00:00+08:00",
+        "timeZone": "Asia/Taipei"
+      },
+      "end": {
+        "dateTime": "2025-11-21T21:00:00+08:00",
+        "timeZone": "Asia/Taipei"
+      }
+    }
+  ]
+}
+
