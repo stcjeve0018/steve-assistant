@@ -175,6 +175,143 @@ app.get('/events/week', async (req, res) => {
   }
 });
 
+// ---- 路由：單日排程建議（不直接寫入，只回傳建議 events） ----
+app.post('/plan/day', async (req, res) => {
+  if (!hasToken) {
+    return res.status(401).json({ error: 'Not authorized yet. Visit /auth/google first.' });
+  }
+
+  try {
+    const {
+      date,              // 例如 "2025-11-21"
+      workStart = '09:00',
+      workEnd = '18:00',
+      tasks = []         // [{ title, durationMinutes, description }]
+    } = req.body;
+
+    if (!date) {
+      return res.status(400).json({ error: 'Missing "date" in body (YYYY-MM-DD).' });
+    }
+    if (!Array.isArray(tasks) || tasks.length === 0) {
+      return res.status(400).json({ error: 'Body must contain non-empty "tasks" array.' });
+    }
+
+    const timeZone = 'Asia/Taipei';
+    const dayStartISO = `${date}T00:00:00+08:00`;
+    const dayEndISO   = `${date}T23:59:59+08:00`;
+
+    // 這一天的工作時間範圍
+    const workStartDate = new Date(`${date}T${workStart}:00+08:00`);
+    const workEndDate   = new Date(`${date}T${workEnd}:00+08:00`);
+
+    // 讀取這一天的所有事件（primary + Airbnb + Assistant）
+    const calendarIds = [
+      'primary',
+      AIRBNB_4F_ID,
+      AIRBNB_5F_ID,
+      ASSISTANT_ID
+    ].filter(Boolean);
+
+    const dayEvents = await listEventsFromCalendars(dayStartISO, dayEndISO, calendarIds);
+
+    // 轉成「忙碌區間」(毫秒)
+    const busySlots = [];
+    for (const ev of dayEvents) {
+      const startISO = ev.start.dateTime || `${ev.start.date}T00:00:00+08:00`;
+      const endISO   = ev.end.dateTime   || `${ev.end.date}T23:59:59+08:00`;
+
+      let s = new Date(startISO);
+      let e = new Date(endISO);
+
+      // 跟工作時間沒有交集就略過
+      if (e <= workStartDate || s >= workEndDate) continue;
+
+      // 限制在工作時間內
+      if (s < workStartDate) s = new Date(workStartDate);
+      if (e > workEndDate)   e = new Date(workEndDate);
+
+      busySlots.push({ start: s.getTime(), end: e.getTime() });
+    }
+
+    // 依開始時間排序
+    busySlots.sort((a, b) => a.start - b.start);
+
+    // 計算「空檔區間」
+    const freeSlots = [];
+    let cursor = workStartDate.getTime();
+    const workEndMs = workEndDate.getTime();
+
+    for (const slot of busySlots) {
+      if (slot.start > cursor) {
+        freeSlots.push({ start: cursor, end: slot.start });
+      }
+      if (slot.end > cursor) {
+        cursor = slot.end;
+      }
+    }
+    if (cursor < workEndMs) {
+      freeSlots.push({ start: cursor, end: workEndMs });
+    }
+
+    // 依序把 tasks 塞進 freeSlots（很簡單的 greedy）
+    const plannedEvents = [];
+    let slotIndex = 0;
+
+    for (const task of tasks) {
+      const durationMinutes = task.durationMinutes || 30;
+      const durationMs = durationMinutes * 60 * 1000;
+
+      while (slotIndex < freeSlots.length) {
+        const slot = freeSlots[slotIndex];
+        const slotLen = slot.end - slot.start;
+
+        if (slotLen >= durationMs) {
+          const startMs = slot.start;
+          const endMs   = startMs + durationMs;
+
+          plannedEvents.push({
+            summary: task.title || task.summary || '未命名任務',
+            description: task.description || '',
+            start: {
+              dateTime: new Date(startMs).toISOString(),
+              timeZone
+            },
+            end: {
+              dateTime: new Date(endMs).toISOString(),
+              timeZone
+            },
+            sourceTask: task
+          });
+
+          // 更新空檔：把已佔用的時間從 slot 中移除
+          freeSlots[slotIndex].start = endMs;
+          if (freeSlots[slotIndex].start >= freeSlots[slotIndex].end) {
+            slotIndex++;
+          }
+          break;
+        } else {
+          slotIndex++;
+        }
+      }
+    }
+
+    res.json({
+      date,
+      workStart,
+      workEnd,
+      tasksRequested: tasks.length,
+      tasksPlanned: plannedEvents.length,
+      events: plannedEvents,
+      // 附帶當天原本的行程，方便你 debug 或顯示
+      busyEvents: dayEvents
+    });
+
+  } catch (err) {
+    console.error('Error in /plan/day:', err);
+    res.status(500).json({ error: 'Failed to plan day', details: err.message });
+  }
+});
+
 
 // 在 Steve - Assistant 行事曆批次新增事件
 app.post('/events/assistant/batch', async (req, res) => {
