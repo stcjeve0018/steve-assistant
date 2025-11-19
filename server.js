@@ -350,6 +350,66 @@ for (const ev of dayEvents) {
   }
 });
 
+// 修改 Assistant 行事曆事件
+app.post('/events/assistant/update', async (req, res) => {
+  if (!hasToken) {
+    return res.status(401).json({ error: 'Not authorized yet. Visit /auth/google first.' });
+  }
+
+  const { id, summary, description, start, end } = req.body;
+
+  if (!id) {
+    return res.status(400).json({ error: 'Missing "id" of event to update.' });
+  }
+
+  try {
+    const requestBody = {};
+    if (summary !== undefined) requestBody.summary = summary;
+    if (description !== undefined) requestBody.description = description;
+    if (start !== undefined) requestBody.start = start;
+    if (end !== undefined) requestBody.end = end;
+
+    const result = await calendar.events.patch({
+      calendarId: ASSISTANT_ID,
+      eventId: id,
+      requestBody
+    });
+
+    res.json({
+      ok: true,
+      event: result.data
+    });
+  } catch (err) {
+    console.error('Error updating assistant event:', err);
+    res.status(500).json({ error: 'Failed to update assistant event', details: err.message });
+  }
+});
+
+// 刪除 Assistant 行事曆事件
+app.post('/events/assistant/delete', async (req, res) => {
+  if (!hasToken) {
+    return res.status(401).json({ error: 'Not authorized yet. Visit /auth/google first.' });
+  }
+
+  const { id } = req.body;
+
+  if (!id) {
+    return res.status(400).json({ error: 'Missing "id" of event to delete.' });
+  }
+
+  try {
+    await calendar.events.delete({
+      calendarId: ASSISTANT_ID,
+      eventId: id
+    });
+
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('Error deleting assistant event:', err);
+    res.status(500).json({ error: 'Failed to delete assistant event', details: err.message });
+  }
+});
+
 
 // 在 Steve - Assistant 行事曆批次新增事件
 app.post('/events/assistant/batch', async (req, res) => {
